@@ -1,0 +1,7 @@
+#!/bin/sh
+# Copyright (C) 2026 Coolbuster10. Added 2026-12-28. SPDX-License-Identifier: GPL-3.0-or-later
+# notify TEXT: shows TEXT on the desktop of the user with the number FAN_UID.
+gid=$(id -g "$FAN_UID") || exit 1
+exec timeout 5 setpriv --reuid "$FAN_UID" --regid "$gid" --clear-groups \
+	env DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$FAN_UID/bus" \
+	notify-send -u critical -a "Fan curve" "Fan curve" "$1"

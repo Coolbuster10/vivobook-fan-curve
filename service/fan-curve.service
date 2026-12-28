@@ -1,0 +1,24 @@
+# Copyright (C) 2026 Coolbuster10. Added 2026-12-28. SPDX-License-Identifier: GPL-3.0-or-later
+[Unit]
+Description=Fan curve for both fans
+
+[Service]
+Type=notify
+Environment=FAN_UID=@UID@
+ExecStart=/usr/local/bin/asus-fan-control-ec daemon @OPTION@
+ExecStopPost=/usr/local/lib/fan-curve/stopped
+# A frozen service is killed after 10 s, then ExecStopPost hands control back.
+WatchdogSec=10
+WatchdogSignal=SIGKILL
+TimeoutStopSec=20
+# After a crash or freeze ASUS has the fans for 30 s, then the curve starts
+# again. "stopped" ends this after 3 times in an hour.
+Restart=on-abnormal
+RestartSec=30
+RuntimeDirectory=fan-curve
+RuntimeDirectoryPreserve=yes
+Nice=-10
+OOMScoreAdjust=-900
+
+[Install]
+WantedBy=multi-user.target

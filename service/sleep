@@ -1,0 +1,17 @@
+#!/bin/sh
+# Copyright (C) 2026 Coolbuster10. Added 2026-12-28. SPDX-License-Identifier: GPL-3.0-or-later
+# systemd-sleep runs this before (pre) and after (post) every sleep.
+was_running=/run/fan-curve-asleep
+case $1 in
+pre)
+	# "activating" is also the wait before a restart after a crash.
+	case $(systemctl show -P ActiveState fan-curve.service) in active|activating)
+		: > "$was_running"
+		systemctl stop fan-curve.service
+	esac ;;
+post)
+	if [ -e "$was_running" ]; then
+		rm "$was_running"
+		systemctl start --no-block fan-curve.service
+	fi ;;
+esac

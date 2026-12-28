@@ -1,9 +1,10 @@
-/* Modified by Coolbuster10, 2026-12-28: only the tested board may be written to. */
+/* Modified by Coolbuster10, 2026-12-28: daemon command, and only the tested board may be written to. */
 #define _GNU_SOURCE
 
 #include "commands.h"
 #include "common.h"
 #include "curve.h"
+#include "daemon.h"
 #include "model.h"
 #include "util.h"
 
@@ -55,6 +56,7 @@ static void usage_text(FILE *out)
         "             [--order ORDER] [--once] [--dry-run] [--silent]\n"
         "             config lines are 'percent,temp'; percent -1 hands that\n"
         "             band back to the EC\n"
+        "  daemon     (started by fan-curve.service)\n"
         "  fan-speed\n"
         "  fan-info\n"
         "  temps-info\n"
@@ -254,6 +256,8 @@ int main(int argc, char **argv)
         return cmd_setp(&a);
     if (strcmp(cmd, "curve") == 0)
         return cmd_curve(&a);
+    if (strcmp(cmd, "daemon") == 0)
+        return cmd_daemon(&a);
     usage();
     return 2;
 }

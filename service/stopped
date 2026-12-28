@@ -1,0 +1,32 @@
+#!/bin/sh
+# Copyright (C) 2026 Coolbuster10. Added 2026-12-28. SPDX-License-Identifier: GPL-3.0-or-later
+# systemd runs this whenever the service has ended, also after a crash, a
+# freeze or kill -9. It hands the fans back to ASUS and checks that it worked.
+here=$(dirname "$0")
+state="ASUS did NOT confirm control of the fans. Shut the laptop down if it gets hot."
+for try in 1 2 3; do
+	if /usr/local/bin/asus-fan-control-ec set -1 @OPTION@; then
+		state="ASUS controls the fans now."
+		break
+	fi
+	sleep 1
+done
+tell=yes
+case "$SERVICE_RESULT" in
+success) tell= ;;
+exit-code) ;; # it gave up by itself, systemd does not start it again
+*)
+	crashes=/run/fan-curve/crashes
+	now=$(date +%s)
+	echo "$now" >> "$crashes"
+	if [ "$(awk -v since=$((now - 3600)) '$1 > since' "$crashes" | wc -l)" -le 3 ]; then
+		tell=
+		echo "The fan service stopped ($SERVICE_RESULT). $state It starts again in 30 s."
+	else
+		# This also cancels the restart that systemd has planned.
+		systemctl stop --no-block fan-curve.service
+		state="$state It crashed more than 3 times in an hour and stays off. Start it with: sudo systemctl start fan-curve"
+	fi ;;
+esac
+case $state in *"NOT confirm"*) tell=yes ;; esac
+[ -z "$tell" ] || "$here/notify" "The fan service stopped ($SERVICE_RESULT). $state"
