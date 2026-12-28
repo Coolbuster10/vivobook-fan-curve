@@ -1,8 +1,9 @@
+# Modified by Coolbuster10, 2026-12-28: --untested-model.
 _asus_fan_control_ec()
 {
     local cur prev cmd word i skip
     local commands="set setp curve fan-speed fan-info temps-info help version"
-    local globals="--cmd-port --data-port --gap --verbose"
+    local globals="--cmd-port --data-port --gap --verbose --untested-model"
     local valued="--cmd-port --data-port --gap --fan --retries --order --config --interval --hysteresis --panic-temp --sensor"
 
     COMPREPLY=()

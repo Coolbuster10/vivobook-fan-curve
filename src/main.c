@@ -1,8 +1,10 @@
+/* Modified by Coolbuster10, 2026-12-28: only the tested board may be written to. */
 #define _GNU_SOURCE
 
 #include "commands.h"
 #include "common.h"
 #include "curve.h"
+#include "model.h"
 #include "util.h"
 
 #include <ctype.h>
@@ -39,11 +41,13 @@ static void usage_text(FILE *out)
         "\n"
         "global options:\n"
         "  --cmd-port N   --data-port N   --gap SECONDS   --verbose\n"
+        "  --untested-model   allow writes on a board other than " TESTED_BOARD ",\n"
+        "                     but only after fan-info said VALIDATED on it\n"
         "\n"
         "commands:\n"
         "  set        DUTY [--fan N] [--retries N] [--no-verify]\n"
         "             [--order mode-first|duty-first]\n"
-        "             duty 0-255, or -1 to hand control back to the EC\n"
+        "             duty 56-255 (22-100%%), or -1 to hand control back to the EC\n"
         "             -1 always covers every fan, 0x31 is global\n"
         "  setp       PERCENT [same options as set], or -1 for the same release\n"
         "  curve      [--config PATH] [--interval S] [--hysteresis C]\n"
@@ -124,6 +128,8 @@ static bool global_option(args_t *a, int argc, char **argv, int *i)
         a->gap = dbl_arg(need_value(argc, argv, i), "--gap");
     else if (strcmp(arg, "--verbose") == 0)
         a->verbose = true;
+    else if (strcmp(arg, "--untested-model") == 0)
+        a->untested_model = true;
     else
         return false;
     return true;
@@ -223,6 +229,12 @@ int main(int argc, char **argv)
         die("--fan must be 0..%d.", MAX_FANS - 1);
     if (a.retries < 1)
         die("--retries must be at least 1.");
+
+    /* fan-info writes the fan selector and nothing else. It is the check that
+     * an untested board has to pass, so it cannot need permission itself. */
+    if (strcmp(cmd, "version") != 0 && strcmp(cmd, "fan-info") != 0 &&
+        strcmp(cmd, "temps-info") != 0)
+        allow_writes_or_die(a.untested_model);
 
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = on_interrupt;

@@ -1,3 +1,4 @@
+/* Modified by Coolbuster10, 2026-12-28: hy_write refuses a duty below 22%. */
 #define _GNU_SOURCE
 
 #include "healthy.h"
@@ -23,6 +24,9 @@ int hy_write(hy_t *h, uint8_t reg, uint8_t value)
 {
     uint8_t payload[3] = { TBL_WRITE, reg, value };
 
+    /* Duty 0 stops the fans for good, so no command gets a low duty through. */
+    if (reg == REG_PWM_DUTY && value < MIN_DUTY)
+        return -1;
     if (ec_xact(h->ec, CMD_TABLE, payload, 3, false, NULL))
         return -1;
     nsleep(h->gap);

@@ -1,4 +1,5 @@
-/* Modified by Coolbuster10, 2026-12-28: fan-info can compare with the asus hwmon fan. */
+/* Modified by Coolbuster10, 2026-12-28: fan-info can compare with the asus hwmon fan and
+ * saves its result, set and setp refuse a duty below 22%. */
 #define _GNU_SOURCE
 
 #include "commands.h"
@@ -8,6 +9,7 @@
 #include "fan.h"
 #include "healthy.h"
 #include "mmio.h"
+#include "model.h"
 #include "util.h"
 
 #include <errno.h>
@@ -55,7 +57,8 @@ static void print_project(void)
     printf("\n");
     printf("%s version: %s\n", APP_NAME, APP_VERSION);
     printf("Source code: %s\n", APP_URL);
-    printf("Support the project: %s\n", APP_KOFI);
+    printf("Based on: %s\n", APP_UPSTREAM);
+    printf("Support the original author: %s\n", APP_KOFI);
     printf("License: %s\n", APP_LICENSE);
     printf("%s\n", APP_COPYRIGHT);
 }
@@ -132,6 +135,7 @@ int cmd_fan_info(args_t *a)
     count = fan_count_or_default(&h);
     if (count < 1 || count > MAX_FANS) {
         printf("Fan count: unreadable (0x30 out of range)\n");
+        remember_validation(false);
         rc = 1;
         goto out;
     }
@@ -224,9 +228,12 @@ int cmd_fan_info(args_t *a)
         rc = count > 1;
     } else if (checked == count && agree == count) {
         printf("Result: VALIDATED against the MMIO aperture.\n");
-        printf("If the program works on your device and it is not listed\nin the tested devices section on github, please open an issue.\n");
+        remember_validation(true);
+        if (!board_is_tested())
+            printf("This model is still untested. Every command that writes needs the option --untested-model.\n");
     } else {
         printf("Result: NOT VALIDATED, do not write anything.\n");
+        remember_validation(false);
         rc = 1;
     }
 
@@ -347,8 +354,8 @@ static int run_set(args_t *a, int duty)
     int count, targets[MAX_FANS], ntargets, left[MAX_FANS], nleft, fans[2], i;
     char list[64];
 
-    if (duty < 0 || duty > 255)
-        die("Duty must be 0..255, or -1 to hand control back to the EC.");
+    if (duty < MIN_DUTY || duty > 255)
+        die("Duty must be 56..255, or -1 to hand control back to the EC.");
     ec_open(&ec, a->cmd_port, a->data_port, a->verbose);
     h.ec = &ec;
     h.gap = a->gap;
@@ -432,8 +439,8 @@ int cmd_setp(args_t *a)
 
     if (a->percent == RELEASE_ARG)
         return run_release(a);
-    if (a->percent < 0 || a->percent > 100)
-        die("Percent must be 0..100, or -1 to hand control back to the EC.");
+    if (a->percent < MIN_PERCENT || a->percent > 100)
+        die("Percent must be 22..100, or -1 to hand control back to the EC.");
     duty = percent_to_duty(a->percent);
     printf("%d%% maps to duty %d.\n", a->percent, duty);
     return run_set(a, duty);

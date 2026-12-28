@@ -1,3 +1,4 @@
+/* Modified by Coolbuster10, 2026-12-28: tested board, lowest duty, lock file, --untested-model. */
 #ifndef AFC_COMMON_H
 #define AFC_COMMON_H
 
@@ -25,12 +26,19 @@
 #define ECMN            (ERAM + 0xE5)
 #define TACH_OFFSET     0x7C
 #define APP_NAME        "asus-fan-control-ec"
-#define APP_VERSION     "v1.0.0"
-#define APP_URL         "https://github.com/Keyitdev/asus-fan-control-ec"
+#define APP_VERSION     "v1.0.0-vivobook"
+#define APP_URL         "https://github.com/Coolbuster10/vivobook-fan-curve"
+#define APP_UPSTREAM    "https://github.com/Keyitdev/asus-fan-control-ec"
 #define APP_KOFI        "https://ko-fi.com/keyitdev"
 #define APP_LICENSE     "GPLv3+"
-#define APP_COPYRIGHT   "Copyright (C) 2026 Keyitdev."
+#define APP_COPYRIGHT   "Copyright (C) 2026 Keyitdev. Changes (C) 2026 Coolbuster10."
+#ifndef LOCK_FILE
+#define LOCK_FILE       "/run/asus-fan-control-ec.lock"
+#endif
 #define DEFAULT_CONFIG  "/etc/asus-fan-curve.conf"
+#define TESTED_BOARD    "M5406WA"
+#define MIN_PERCENT     22          /* the lowest duty that is ever sent */
+#define MIN_DUTY        56
 #define PANIC_TEMP      96
 #define HYSTERESIS      3
 #define INTERVAL        3.0
@@ -72,6 +80,7 @@ typedef struct {
     bool once;
     bool dry_run;
     bool silent;
+    bool untested_model;
 } args_t;
 
 #endif

@@ -1,11 +1,12 @@
 #compdef asus-fan-control-ec
+# Modified by Coolbuster10, 2026-12-28: --untested-model.
 
 _asus-fan-control-ec() {
     local state
     local -a commands globals
 
     commands=(
-        'set:set PWM duty 0-255, or -1 to hand control back to the EC'
+        'set:set PWM duty 56-255, or -1 to hand control back to the EC'
         'setp:set duty in percent, or -1 for the same release'
         'curve:run the fan curve daemon'
         'fan-speed:show control mode and fan speeds'
@@ -20,6 +21,7 @@ _asus-fan-control-ec() {
         '--data-port[data port]:port:'
         '--gap[delay after each write, seconds]:seconds:'
         '--verbose[trace every port write]'
+        '--untested-model[allow writes on an untested but validated board]'
     )
 
     _arguments -C $globals '1: :->command' '*:: :->args'

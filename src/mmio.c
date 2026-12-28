@@ -13,6 +13,10 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#ifndef MEM_FILE
+#define MEM_FILE "/dev/mem"
+#endif
+
 /* On failure errno is set, and fd tells which step failed. */
 bool mmio_try_open(mmio_t *m, unsigned long base)
 {
@@ -21,7 +25,7 @@ bool mmio_try_open(mmio_t *m, unsigned long base)
     m->map = NULL;
     m->page = base & PAGE_MASK;
     m->off = base - m->page;
-    m->fd = open("/dev/mem", O_RDONLY | O_SYNC);
+    m->fd = open(MEM_FILE, O_RDONLY | O_SYNC);
     if (m->fd < 0)
         return false;
     p = mmap(NULL, 0x1000, PROT_READ, MAP_SHARED, m->fd, (off_t)m->page);

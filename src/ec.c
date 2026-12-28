@@ -1,3 +1,4 @@
+/* Modified by Coolbuster10, 2026-12-28: only one program may use the ports. */
 #define _GNU_SOURCE
 
 #include "ec.h"
@@ -27,6 +28,7 @@ int ec_open(ec_t *e, unsigned cmd_port, unsigned data_port, bool verbose)
     e->verbose = verbose;
     e->fd = -1;
     e->direct = false;
+    only_copy_or_die();
 #if HAVE_PORT_IO
     if (cmd_port < 0x400 && data_port < 0x400 &&
         ioperm(cmd_port, 1, 1) == 0 && ioperm(data_port, 1, 1) == 0) {

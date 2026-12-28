@@ -1,3 +1,4 @@
+/* Modified by Coolbuster10, 2026-12-28: never sends a duty below 22%, below the first point the EC has control. */
 #define _GNU_SOURCE
 
 #include "curve.h"
@@ -79,9 +80,9 @@ static int load_curve(const char *path, point_t *points)
             fclose(f);
             die("%s:%d not a pair of integers", path, num);
         }
-        if ((percent < 0 && percent != RELEASE_ARG) || percent > 100) {
+        if ((percent < MIN_PERCENT && percent != RELEASE_ARG) || percent > 100) {
             fclose(f);
-            die("%s:%d: percent must be 0..100, or -1 for EC control.", path, num);
+            die("%s:%d: percent must be 22..100, or -1 for EC control.", path, num);
         }
         if (temp < 0 || temp > 120) {
             fclose(f);
@@ -120,7 +121,7 @@ static void describe_curve(const point_t *points, int n)
     int i;
 
     if (points[0].temp > 0)
-        printf("  below %d C -> 0%%\n", points[0].temp);
+        printf("  below %d C -> EC (auto)\n", points[0].temp);
     for (i = 0; i < n; i++) {
         percent_text(text, sizeof text, points[i].percent);
         if (i + 1 < n)
@@ -148,7 +149,7 @@ static int curve_band(const point_t *points, int n, int temp, int current,
 
 static int band_percent(const point_t *points, int band)
 {
-    return band < 0 ? 0 : points[band].percent;
+    return band < 0 ? RELEASE_ARG : points[band].percent;
 }
 
 static int apply_percent(hy_t *h, int count, int percent, args_t *a)

@@ -1,3 +1,4 @@
+/* Modified by Coolbuster10, 2026-12-28: an unreadable mode does not count as released. */
 #define _GNU_SOURCE
 
 #include "fan.h"
@@ -91,7 +92,7 @@ int still_manual(hy_t *h, int count, int *left)
 
     for (idx = 0; idx < count; idx++) {
         int rb, md;
-        if (readback(h, idx, &rb, &md) == 0 && md)
+        if (readback(h, idx, &rb, &md) || md)
             left[nleft++] = idx;
     }
     return nleft;
