@@ -1,3 +1,4 @@
+/* Modified by Coolbuster10, 2026-12-28: fan-info can compare with the asus hwmon fan. */
 #define _GNU_SOURCE
 
 #include "commands.h"
@@ -9,6 +10,8 @@
 #include "mmio.h"
 #include "util.h"
 
+#include <errno.h>
+#include <glob.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -80,6 +83,31 @@ int cmd_version(args_t *a)
     return 0;
 }
 
+/* fan1_input of the kernel's asus driver, or -1. It has no second fan. */
+static int hwmon_fan1(void)
+{
+    glob_t g;
+    size_t i;
+    int rpm = -1;
+
+    if (glob("/sys/class/hwmon/hwmon*/name", 0, NULL, &g))
+        return -1;
+    for (i = 0; i < g.gl_pathc; i++) {
+        char path[256], line[64];
+
+        if (!read_line_file(g.gl_pathv[i], line, sizeof line) ||
+            strcmp(line, "asus") != 0)
+            continue;
+        snprintf(path, sizeof path, "%.*sfan1_input",
+                 (int)(strlen(g.gl_pathv[i]) - strlen("name")), g.gl_pathv[i]);
+        if (read_line_file(path, line, sizeof line))
+            rpm = atoi(line);
+        break;
+    }
+    globfree(&g);
+    return rpm;
+}
+
 int cmd_fan_info(args_t *a)
 {
     ec_t ec;
@@ -88,12 +116,18 @@ int cmd_fan_info(args_t *a)
     int duty[MAX_FANS], mode[MAX_FANS], rpm[MAX_FANS];
     int hi[MAX_FANS], lo[MAX_FANS], ref[MAX_FANS];
     int count, idx, agree = 0, checked = 0, spinning = 0, rc = 0;
-    bool uniform = true;
+    bool uniform = true, aperture;
 
+    aperture = mmio_try_open(&mm, ERM2);
+    if (!aperture) {
+        printf("MMIO aperture blocked (%s), comparing with hwmon instead.\n",
+               strerror(errno));
+        if (hwmon_fan1() < 0)
+            die("The asus hwmon fan1_input is unreadable too, nothing to compare with.");
+    }
     ec_open(&ec, a->cmd_port, a->data_port, a->verbose);
     h.ec = &ec;
     h.gap = a->gap;
-    mmio_open(&mm, ERM2);
 
     count = fan_count_or_default(&h);
     if (count < 1 || count > MAX_FANS) {
@@ -123,7 +157,9 @@ int cmd_fan_info(args_t *a)
             lo[idx] = rl;
             rpm[idx] = (rh << 8) | rl;
         }
-        if (idx < 2)
+        if (!aperture)
+            ref[idx] = idx == 0 ? hwmon_fan1() : -1;
+        else if (idx < 2)
             ref[idx] = mmio_be16(&mm, TACH_OFFSET + 2 * (unsigned long)idx);
         if (ref[idx] > 0)
             spinning++;
@@ -158,7 +194,10 @@ int cmd_fan_info(args_t *a)
             printf("  Fan speed reg:  %d rpm (0x34/0x33 = %02X %02X)\n", rpm[idx],
                    (unsigned)hi[idx], (unsigned)lo[idx]);
         if (expect < 0)
-            printf("  Fan speed mmio: no aperture slot\n");
+            printf(aperture ? "  Fan speed mmio: no aperture slot\n"
+                            : "  Fan speed hwmon: not available for this fan\n");
+        else if (!aperture)
+            printf("  Fan speed hwmon: %d rpm (rounded down to 100)\n", expect);
         else
             printf("  Fan speed mmio: %d rpm (0x%08lX)\n", expect, addr);
         if (rpm[idx] < 0 || expect < 0) {
@@ -166,7 +205,8 @@ int cmd_fan_info(args_t *a)
             continue;
         }
         checked++;
-        if (abs(rpm[idx] - expect) <= TACH_TOL) {
+        if (rpm[idx] - expect >= -TACH_TOL &&
+            rpm[idx] - expect <= TACH_TOL + (aperture ? 0 : 99)) {
             agree++;
             printf("  Verdict:        MATCH\n");
         } else {
@@ -178,6 +218,10 @@ int cmd_fan_info(args_t *a)
     if (!spinning) {
         printf("Result: both tachometers read zero, spin the fans up and retry.\n");
         rc = 1;
+    } else if (!aperture && checked && agree == checked) {
+        printf("Result: fan0 MATCHES hwmon%s.\n",
+               count > 1 ? ", the other fan was NOT checked" : "");
+        rc = count > 1;
     } else if (checked == count && agree == count) {
         printf("Result: VALIDATED against the MMIO aperture.\n");
         printf("If the program works on your device and it is not listed\nin the tested devices section on github, please open an issue.\n");

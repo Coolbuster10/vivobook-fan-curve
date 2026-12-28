@@ -1,3 +1,4 @@
+/* Modified by Coolbuster10, 2026-12-28: mmio_try_open, which reports a failure instead of ending the program. */
 #define _GNU_SOURCE
 #define _FILE_OFFSET_BITS 64
 
@@ -12,19 +13,31 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-void mmio_open(mmio_t *m, unsigned long base)
+/* On failure errno is set, and fd tells which step failed. */
+bool mmio_try_open(mmio_t *m, unsigned long base)
 {
     void *p;
 
-    m->fd = open("/dev/mem", O_RDONLY | O_SYNC);
-    if (m->fd < 0)
-        die("Cannot open /dev/mem: %s.", strerror(errno));
+    m->map = NULL;
     m->page = base & PAGE_MASK;
     m->off = base - m->page;
+    m->fd = open("/dev/mem", O_RDONLY | O_SYNC);
+    if (m->fd < 0)
+        return false;
     p = mmap(NULL, 0x1000, PROT_READ, MAP_SHARED, m->fd, (off_t)m->page);
     if (p == MAP_FAILED)
-        die("Cannot map 0x%lX: %s.", m->page, strerror(errno));
+        return false;
     m->map = p;
+    return true;
+}
+
+void mmio_open(mmio_t *m, unsigned long base)
+{
+    if (mmio_try_open(m, base))
+        return;
+    if (m->fd < 0)
+        die("Cannot open /dev/mem: %s.", strerror(errno));
+    die("Cannot map 0x%lX: %s.", m->page, strerror(errno));
 }
 
 void mmio_close(mmio_t *m)
