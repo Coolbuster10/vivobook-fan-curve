@@ -9,6 +9,12 @@ This is a fork of [Keyitdev/asus-fan-control-ec](https://github.com/Keyitdev/asu
 >
 > **This program writes to the fan controller of your laptop.** It is unofficial and has nothing to do with ASUS. A mistake can stop the fans or overheat the laptop. There is **no warranty**. You use it at your own risk.
 
+## Features
+
+- A fan curve that starts earlier and changes smoothly, as modes `normal`, `quiet` and `max`. `asus` gives control back.
+- New: `custom`, your own curve with 5 or 6 points. The service checks it every time, and `custom` stays on after a restart.
+- A command, `fan`, without a password. [Ayuz for the Vivobook](https://github.com/Coolbuster10/Ayuz) has a page for it, where you can drag the points.
+
 ## What it fixes
 
 With the ASUS curve the fans react late: they stayed near 3000 rpm until the CPU was at 92 °C, 24 s after the load began. When the laptop cools down they stop completely at about 60 °C. Linux has no setting to change this on this laptop.
@@ -32,7 +38,7 @@ So it is cooler and just as fast, but the fans are louder. This was one run each
 
 **Waking from sleep was only lightly tested.** After waking, check `fan status` once.
 
-The table above and the test on the real laptop were done with a build from just before the last changes. The faster cool-down, the restart after a crash and the check for other models have so far run only against a simulated controller.
+The table above and the test on the real laptop were done with a build from just before the last changes. The faster cool-down, the restart after a crash, the check for other models and the `custom` mode have so far run only against a simulated controller.
 
 ## Install
 
