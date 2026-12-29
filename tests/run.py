@@ -24,7 +24,7 @@ def put(path, text, mode=0o644):
 def adapt(name):
     text = open(f"{REPO}/service/{name}").read()
     for a, b in (("/usr/local/bin", T), ("/usr/local/lib/fan-curve", T), ("/run/fan-curve-asleep", f"{T}/asleep"), ("/run/fan-curve/", f"{RUN}/{NAME}/"),
-                 ("RuntimeDirectory=fan-curve", f"RuntimeDirectory={NAME}"), ("fan-curve.service", f"{NAME}.service"), ("systemctl ", "systemctl --user "),
+                 ("RuntimeDirectory=fan-curve", f"RuntimeDirectory={NAME}"), ("StateDirectory=fan-curve", f"Environment=STATE_DIRECTORY={T}/state"), ("fan-curve.service", f"{NAME}.service"), ("systemctl ", "systemctl --user "),
                  ("Nice=-10\n", ""), ("OOMScoreAdjust=-900\n", ""), ("@UID@", f"{os.getuid()}\nEnvironment=FAKE_EC={T}/ec"), (" @OPTION@", OPTION)):
         text = text.replace(a, b)
     return text
@@ -47,7 +47,7 @@ def window(offset, *values):
 
 def pct(): return [round(ec[i] * 100 / 255) for i in (3, 4)]
 def near(want): return ec[1] == 1 and all(abs(p - want) <= 2 for p in pct())
-def fan(word): return subprocess.run([f"{T}/fan", word], capture_output=True, text=True)
+def fan(words): return subprocess.run([f"{T}/fan", *words.split()], capture_output=True, text=True)
 def notes(): return open(f"{T}/notes").read().splitlines()
 def pid(): return int(subprocess.check_output(SC + ["show", "-P", "MainPID", NAME]))
 def trace(): return open(f"{T}/ec.log").read().splitlines()
@@ -81,7 +81,7 @@ def prepare():
     f = open(f"{T}/ec", "r+b"); ec = mmap.mmap(f.fileno(), 16)
     with open(f"{T}/mem", "wb") as f: f.truncate(0xFEDD9000)
     put(f"{T}/ec.log", ""); put(f"{T}/dmi/board_name", "M5406WA\n"); put(f"{T}/dmi/bios_version", "BIOS.1\n")
-    temps(45); put(UNIT, adapt("fan-curve.service")); subprocess.run(SC + ["daemon-reload"], check=True)
+    os.mkdir(f"{T}/state"); temps(45); put(UNIT, adapt("fan-curve.service")); subprocess.run(SC + ["daemon-reload"], check=True)
 
 
 
@@ -138,7 +138,7 @@ def commands_and_sleep():
     temps(70); fan("quiet"); check("fan quiet at 70 °C: 32%", lambda: near(32), 3)
     answer = fan("status"); print("    " + answer.stdout.replace("\n", "\n    ").rstrip())
     check("fan status", lambda: re.search(r"quiet[\s\S]*CPU 70 °C, GPU 40 °C[\s\S]*and \d+ rpm, duty 3\d%, controlled by this curve", answer.stdout) and answer.returncode == 0)
-    check("other words are refused", lambda: fan("set 0").returncode != 0 and fan("curve").returncode != 0)
+    check("other words are refused", lambda: fan("set 0").returncode != 0 and fan("faster").returncode != 0)
     with socket.socket(socket.AF_UNIX) as s:
         s.connect(f"{RUN}/{NAME}/socket"); s.sendall(b"max; set 0"); check("also without the fan command", lambda: s.recv(99) == b"Unknown word.\n")
     check("the socket belongs to one user only", lambda: os.stat(f"{RUN}/{NAME}/socket").st_mode & 0o777 == 0o600)
@@ -151,6 +151,30 @@ def commands_and_sleep():
     subprocess.run(SC + ["stop", NAME]); check("stop: ASUS has control, no message", lambda: ec[1] == 0 and not notes())
     subprocess.run([f"{T}/sleep", "pre", "suspend"]); subprocess.run([f"{T}/sleep", "post", "suspend"]); time.sleep(1)
     check("a stopped service is not started by waking", lambda: pid() == 0)
+
+
+def custom_curve():
+    normal, mine = "48:22 50:25 60:32 68:45 75:65 80:80 85:100", "40:22 45:30 55:40 65:50 70:60 80:70 90:100"
+    saved = f"{T}/state/curve"
+    temps(70); start()
+    check("without a saved curve it is a copy of normal", lambda: fan("curve").stdout.strip() == normal and not os.path.exists(saved))
+    answer = fan(f"curve {mine}"); check("70 °C: my curve runs at once, 60%", lambda: "custom" in answer.stdout and answer.returncode == 0 and near(60), 3)
+    check("it is saved", lambda: open(saved).read().strip() == mine and fan("curve").stdout.strip() == mine)
+    bad = {"below 22%": mine.replace("40:22", "40:21"), "0%": mine.replace("40:22", "40:0"), "negative": mine.replace("40:22", "40:-5"), "above 100%": mine.replace("90:100", "90:101"),
+           "not 100% at 90 °C": mine.replace("90:100", "90:99"), "100% only at 91 °C": mine.replace("90:100", "91:100"), "slower when hotter": mine.replace("65:50", "65:39"),
+           "not hotter": mine.replace("55:40", "45:40"), "too close": mine.replace("55:40", "46:40"), "6 points": mine[:-7], "8 points": mine + " 92:100", "words": mine.replace("40", "x"),
+           "something after it": mine + "; set 0", "nothing": "", "too long": mine + " " * 200}
+    for name, points in bad.items():
+        with socket.socket(socket.AF_UNIX) as c:
+            c.connect(f"{RUN}/{NAME}/socket"); c.sendall(f"curve {points}".encode()); reply = c.recv(999).decode()
+        check(f"refused: {name}", lambda: reply.startswith(("Refused: ", "Unknown")) and open(saved).read().strip() == mine and near(60)); print("    " + reply.strip())
+    check("the fan command reports a refusal", lambda: fan("curve 1:1").returncode == 1)
+    temps(90); check("90 °C: 100%", lambda: near(100), 3)
+    temps(70); subprocess.run(SC + ["restart", NAME]); check("a restart keeps the curve and the mode", lambda: near(60) and "custom" in fan("status").stdout, 5)
+    fan("normal"); fan("custom"); check("fan custom: back to my curve", lambda: near(60) or near(64), 12)
+    subprocess.run(SC + ["stop", NAME]); put(saved, mine.replace("90:100", "90:30") + "\n"); subprocess.run(SC + ["start", NAME])
+    check("a changed file on the disk is checked too: normal instead", lambda: fan("curve").stdout.strip() == normal and pid() > 0, 3)
+    os.chmod(f"{T}/state", 0o500); fan("max"); check("a curve that cannot be saved is refused", lambda: "could not be saved" in fan(f"curve {mine}").stdout and near(100)); os.chmod(f"{T}/state", 0o700)
 
 
 def sensors():
@@ -253,7 +277,7 @@ def real_test():
     check("the real test passes, the service is stopped", lambda: job.returncode == 0 and ec[1] == 0 and pid() == 0)
 
 
-PARTS = (low_duty, other_model, crash_limit, crash_then_sleep, real_test, heat, cooling, cooling_warm, cooling_cool, gpu_and_takeover, commands_and_sleep, sensors, writes, killed, crashed, frozen, dead_controller)
+PARTS = (low_duty, other_model, crash_limit, crash_then_sleep, real_test, heat, cooling, cooling_warm, cooling_cool, gpu_and_takeover, commands_and_sleep, custom_curve, sensors, writes, killed, crashed, frozen, dead_controller)
 if not PART:
     jobs = [(p.__name__, subprocess.Popen([os.path.realpath(__file__), p.__name__], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)) for p in PARTS]
     results = [(name, job.communicate()[0], job.returncode) for name, job in jobs]

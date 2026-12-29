@@ -61,8 +61,13 @@ These need no password. Only root and the user who installed the service can use
 | `fan quiet` | about 10 °C later, 100% from 90 °C |
 | `fan max` | always 100% |
 | `fan asus` | the automatic ASUS curve |
+| `fan custom` | your own curve |
+| `fan curve` | shows your own curve |
+| `fan curve 48:22 50:25 60:32 68:45 75:65 80:80 85:100` | checks, saves and uses your own curve |
 
-After a restart of the laptop the mode is `normal` again.
+After a restart of the laptop the mode is `normal` again. Your own curve stays saved in `/var/lib/fan-curve/curve`.
+
+Your own curve has exactly 7 points, `°C:%`. The service refuses it unless every point is from 30 to 90 °C and from 22 to 100%, at least 2 °C hotter than the one before and never slower, and the last one is 100%. It checks the saved file again at every start. Below the first point ASUS has control, as with the other curves.
 
 ## Give control back to ASUS
 

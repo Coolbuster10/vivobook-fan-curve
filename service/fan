@@ -1,20 +1,22 @@
 #!/usr/bin/python3 -I
 # Copyright (C) 2026 Coolbuster10. Added 2026-12-28. SPDX-License-Identifier: GPL-3.0-or-later
-# Sends one word to fan-curve.service. The service checks the word again.
+# Sends one request to fan-curve.service. The service checks it again.
 import socket, sys
 
-WORDS = ("status", "normal", "quiet", "max", "asus")
-if len(sys.argv) != 2 or sys.argv[1] not in WORDS:
-    sys.exit("Use: fan " + " | ".join(WORDS))
+WORDS = ("status", "normal", "quiet", "max", "asus", "custom", "curve")
+request = " ".join(sys.argv[1:])
+if request not in WORDS and sys.argv[1:2] != ["curve"]:
+    sys.exit("Use: fan " + " | ".join(WORDS) + "\n     fan curve 48:22 50:25 60:32 68:45 75:65 80:80 85:100   (°C:%, sets your own curve)")
 try:
     with socket.socket(socket.AF_UNIX) as s:
         s.settimeout(15)
         s.connect("/run/fan-curve/socket")
-        s.sendall(sys.argv[1].encode())
+        s.sendall(request.encode())
         answer = b"".join(iter(lambda: s.recv(4096), b"")).decode()
 except (FileNotFoundError, ConnectionRefusedError):
     sys.exit("The fan service is not running, so ASUS controls the fans.")
 except OSError as error:
     sys.exit(f"The fan service did not answer: {error}")
 print(answer, end="")
-sys.exit("(" in answer.split("\n")[0])  # a fault is shown in brackets after the mode
+# a fault is shown in brackets after the mode
+sys.exit("(" in answer.split("\n")[0] or answer.startswith(("Refused", "Unknown")))

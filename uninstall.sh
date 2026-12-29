@@ -7,7 +7,7 @@ set -euo pipefail
 systemctl disable --now fan-curve.service 2>/dev/null || true
 option=$(grep -o -- --untested-model /etc/systemd/system/fan-curve.service 2>/dev/null || true)
 if [ -x /usr/local/bin/asus-fan-control-ec ]; then /usr/local/bin/asus-fan-control-ec set -1 $option; fi
-rm -rf /usr/local/lib/fan-curve /run/fan-curve
+rm -rf /usr/local/lib/fan-curve /run/fan-curve /var/lib/fan-curve
 rm -f /usr/local/bin/{asus-fan-control-ec,fan} /usr/lib/systemd/system-sleep/fan-curve /etc/systemd/system/fan-curve.service /run/fan-curve-asleep /var/lib/asus-fan-control-ec.validated
 systemctl daemon-reload
 echo "Removed. ASUS controls the fans."

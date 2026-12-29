@@ -3,7 +3,8 @@
  *
  * The fan curve service. Temperatures come from hwmon, one duty goes to both
  * fans, and every way out of this file ends with the EC in control again.
- * fan-curve.service covers the ways out that this file cannot see. */
+ * fan-curve.service covers the ways out that this file cannot see.
+ * Changed 2026-12-29: a curve of the user's own, checked and saved here. */
 #define _GNU_SOURCE
 
 #include "daemon.h"
@@ -44,6 +45,10 @@
 #define GPU_PERCENT     55
 #define TRIES           3
 #define SENSOR_WAIT     20      /* drivers may still be loading at startup */
+/* Limits of the user's own curve, together with MIN_PERCENT. */
+#define COOLEST         30
+#define HOTTEST         90      /* 100% at the latest from here on */
+#define APART           2       /* degrees between two points */
 
 /* The first point is where control goes back to ASUS when cooling down, the
  * second is where it is taken when warming up. */
@@ -57,12 +62,13 @@ static const profile_t PROFILES[] = {
     { "quiet",  { {58, 22}, {60, 25}, {70, 32}, {78, 45}, {84, 65}, {87, 80}, {90, 100} } },
     { "max",    { {0} } },
     { "asus",   { {0} } },
+    { "custom", { {0} } },      /* its points are in state_t */
 };
 /* Slowing down: at most this many percent per so many seconds. */
 static const struct { double above; int percent, seconds; } SLOWING[] = {
     { 65, 5, 4 }, { 49.9, 8, 2 }, { -1, 12, 2 },
 };
-enum { NORMAL, QUIET, MAX, ASUS, NPROFILES };
+enum { NORMAL, QUIET, MAX, ASUS, CUSTOM, NPROFILES };
 #define NPOINTS ((int)(sizeof PROFILES[0].p / sizeof PROFILES[0].p[0]))
 
 typedef struct {
@@ -75,6 +81,7 @@ typedef struct {
     double changed;             /* when percent last changed */
     int busy_samples;           /* in a row, one per second */
     int previous;               /* the reading before this one, 0 = none */
+    point_t custom[NPOINTS];    /* always passed parse_curve */
     char fault[160];
     char cpu[300], gpu[300], busy[300];
 } state_t;
@@ -244,6 +251,79 @@ static void fail(state_t *s, const char *what)
 
 /* --- curve -------------------------------------------------------------- */
 
+/* Reads "48:22 50:25 ..." into p. Everything that becomes the user's curve goes
+ * through here, from the socket and from the disk. Returns what is wrong, or NULL. */
+static const char *parse_curve(const char *text, point_t *p)
+{
+    int i, used;
+
+    for (i = 0; i < NPOINTS; i++) {
+        used = 0;
+        if (sscanf(text, "%3d:%3d%n", &p[i].temp, &p[i].percent, &used) != 2 || !used)
+            return "a curve is 7 points like 48:22";
+        text += used;
+        if (*text != (i < NPOINTS - 1 ? ' ' : '\0'))
+            return "a curve is 7 points like 48:22, and nothing else";
+        text++;
+        if (p[i].temp < COOLEST || p[i].temp > HOTTEST)
+            return "every temperature must be from 30 to 90 °C";
+        if (p[i].percent < MIN_PERCENT || p[i].percent > 100)
+            return "every speed must be from 22 to 100%";
+        if (i && p[i].temp < p[i - 1].temp + APART)
+            return "every point must be at least 2 °C hotter than the one before";
+        if (i && p[i].percent < p[i - 1].percent)
+            return "the speed must never fall as it gets hotter";
+    }
+    return p[NPOINTS - 1].percent == 100 ? NULL : "the last point must be 100%";
+}
+
+static void print_curve(const point_t *p, char *out, size_t size)
+{
+    size_t n = 0;
+    int i;
+
+    for (i = 0; i < NPOINTS; i++)
+        n += (size_t)snprintf(out + n, size - n, "%d:%d%s", p[i].temp, p[i].percent,
+                              i < NPOINTS - 1 ? " " : "\n");
+}
+
+static bool curve_file(char *path, size_t size, const char *suffix)
+{
+    const char *dir = getenv("STATE_DIRECTORY");
+
+    return dir && snprintf(path, size, "%s/curve%s", dir, suffix) < (int)size;
+}
+
+/* The old file stays until the new one is complete on the disk. */
+static bool save_curve(const point_t *p)
+{
+    char path[200], fresh[200], text[128];
+    bool ok;
+    FILE *f;
+
+    if (!curve_file(path, sizeof path, "") || !curve_file(fresh, sizeof fresh, ".new") ||
+        !(f = fopen(fresh, "we")))
+        return false;
+    print_curve(p, text, sizeof text);
+    ok = fputs(text, f) >= 0 && !fflush(f) && !fsync(fileno(f));
+    return !fclose(f) && ok && !rename(fresh, path);
+}
+
+/* Without a valid saved curve, the user's curve starts as a copy of normal. */
+static void load_curve(state_t *s)
+{
+    char path[200], text[128];
+    const char *wrong;
+
+    if (curve_file(path, sizeof path, "") && read_line_file(path, text, sizeof text)) {
+        wrong = parse_curve(text, s->custom);
+        if (!wrong)
+            return;
+        printf("The saved curve is not used: %s.\n", wrong);
+    }
+    memcpy(s->custom, PROFILES[NORMAL].p, sizeof s->custom);
+}
+
 static int curve_at(const point_t *p, double temp)
 {
     int i;
@@ -265,7 +345,7 @@ static bool gpu_busy(const state_t *s)
 
 static void control(state_t *s)
 {
-    const point_t *p = PROFILES[s->profile].p;
+    const point_t *p = s->profile == CUSTOM ? s->custom : PROFILES[s->profile].p;
     int cpu, gpu, raw, floor, up, down, want, i = 0;
     double temp;
 
@@ -396,33 +476,62 @@ static int remembered(void)
     return i < 0 ? NORMAL : i;
 }
 
+static void use(state_t *s, int profile)
+{
+    printf("Mode: %s\n", PROFILES[profile].name);
+    s->profile = profile;
+    s->fault[0] = '\0';
+    s->notified = false;
+    s->busy_samples = 0;
+    remember(profile);
+    if (profile != ASUS)
+        find_sensors(s);
+    control(s);
+}
+
+/* Returns why the curve was refused, or NULL when it is saved and in use. */
+static const char *use_curve(state_t *s, const char *text)
+{
+    point_t fresh[NPOINTS];
+    const char *wrong = parse_curve(text, fresh);
+
+    if (wrong)
+        return wrong;
+    if (!save_curve(fresh))
+        return "it could not be saved";
+    memcpy(s->custom, fresh, sizeof s->custom);
+    use(s, CUSTOM);
+    return NULL;
+}
+
 static void serve(state_t *s, int listener)
 {
     struct timeval patience = { .tv_usec = 200000 };
-    char word[16] = "", reply[512] = "Unknown word.\n";
+    char word[128] = "", reply[512] = "Unknown word.\n";
     int fd = accept4(listener, NULL, NULL, SOCK_CLOEXEC), profile;
+    const char *wrong;
     ssize_t n;
 
     if (fd < 0)
         return;
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &patience, sizeof patience);
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &patience, sizeof patience);
-    n = recv(fd, word, sizeof word - 1, 0);
-    word[n > 0 ? n : 0] = '\0';
+    n = recv(fd, word, sizeof word, 0);
+    word[n > 0 && n < (ssize_t)sizeof word ? n : 0] = '\0';     /* too long: unknown */
     profile = profile_named(word);
-    if (profile >= 0) {
-        printf("Mode: %s\n", word);
-        s->profile = profile;
-        s->fault[0] = '\0';
-        s->notified = false;
-        s->busy_samples = 0;
-        remember(profile);
-        if (profile != ASUS)
-            find_sensors(s);
-        control(s);
-    }
-    if (profile >= 0 || !strcmp(word, "status"))
+    if (!strcmp(word, "curve")) {
+        print_curve(s->custom, reply, sizeof reply);
+    } else if (!strncmp(word, "curve ", 6)) {
+        wrong = use_curve(s, word + 6);
+        if (wrong)
+            snprintf(reply, sizeof reply, "Refused: %s.\n", wrong);
+        else
+            status(s, reply, sizeof reply);
+    } else if (profile >= 0 || !strcmp(word, "status")) {
+        if (profile >= 0)
+            use(s, profile);
         status(s, reply, sizeof reply);
+    }
     if (send(fd, reply, strlen(reply), MSG_NOSIGNAL) < 0)
         printf("A client left before the answer.\n");
     close(fd);
@@ -475,6 +584,7 @@ int cmd_daemon(args_t *a)
     s.count = fan_count_or_default(&h);
     if (!s.count)
         die("Fan count from 0x30 is implausible, refusing to run.");
+    load_curve(&s);
     s.profile = remembered();
     for (i = 0; !find_sensors(&s) && i < SENSOR_WAIT && !stop_flag; i++)
         nsleep(1);

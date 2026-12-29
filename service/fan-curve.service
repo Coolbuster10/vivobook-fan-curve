@@ -17,6 +17,8 @@ Restart=on-abnormal
 RestartSec=30
 RuntimeDirectory=fan-curve
 RuntimeDirectoryPreserve=yes
+# The curve of the user, see "fan curve".
+StateDirectory=fan-curve
 Nice=-10
 OOMScoreAdjust=-900
 
