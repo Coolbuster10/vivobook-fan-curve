@@ -154,27 +154,40 @@ def commands_and_sleep():
 
 
 def custom_curve():
-    normal, mine = "48:22 50:25 60:32 68:45 75:65 80:80 85:100", "40:22 45:30 55:40 65:50 70:60 80:70 90:100"
+    copy, mine = "48:22 50:25 60:32 68:45 80:80 85:100", "40:22 50:30 60:50 70:60 80:70 90:100"
     saved = f"{T}/state/curve"
     temps(70); start()
-    check("without a saved curve it is a copy of normal", lambda: fan("curve").stdout.strip() == normal and not os.path.exists(saved))
+    check("without a saved curve it is a copy of normal", lambda: fan("curve").stdout.splitlines()[0] == copy and "Not saved" in fan("curve").stdout and not os.path.exists(saved))
+    answer = fan("custom"); check("fan custom without a saved curve: normal, and it says so", lambda: "Mode:  normal\n" in answer.stdout and "Note:" in answer.stdout and answer.returncode == 0)
     answer = fan(f"curve {mine}"); check("70 °C: my curve runs at once, 60%", lambda: "custom" in answer.stdout and answer.returncode == 0 and near(60), 3)
     check("it is saved", lambda: open(saved).read().strip() == mine and fan("curve").stdout.strip() == mine)
     bad = {"below 22%": mine.replace("40:22", "40:21"), "0%": mine.replace("40:22", "40:0"), "negative": mine.replace("40:22", "40:-5"), "above 100%": mine.replace("90:100", "90:101"),
-           "not 100% at 90 °C": mine.replace("90:100", "90:99"), "100% only at 91 °C": mine.replace("90:100", "91:100"), "slower when hotter": mine.replace("65:50", "65:39"),
-           "not hotter": mine.replace("55:40", "45:40"), "too close": mine.replace("55:40", "46:40"), "6 points": mine[:-7], "8 points": mine + " 92:100", "words": mine.replace("40", "x"),
-           "something after it": mine + "; set 0", "nothing": "", "too long": mine + " " * 200}
+           "not 100% at 90 °C": mine.replace("90:100", "90:99"), "100% only at 91 °C": mine.replace("90:100", "91:100"), "slower when hotter": mine.replace("60:50", "60:29"),
+           "not hotter": mine.replace("60:50", "50:50"), "too close": mine.replace("60:50", "51:50"), "4 points": "40:22 50:30 60:50 90:100", "7 points": "40:22 45:25 50:30 60:50 70:60 80:70 90:100", "words": mine.replace("40", "x"),
+           "something after it": mine + "; set 0", "a space after it": mine + " ", "nothing": "", "too long": mine + " " * 200}
     for name, points in bad.items():
         with socket.socket(socket.AF_UNIX) as c:
             c.connect(f"{RUN}/{NAME}/socket"); c.sendall(f"curve {points}".encode()); reply = c.recv(999).decode()
         check(f"refused: {name}", lambda: reply.startswith(("Refused: ", "Unknown")) and open(saved).read().strip() == mine and near(60)); print("    " + reply.strip())
     check("the fan command reports a refusal", lambda: fan("curve 1:1").returncode == 1)
     temps(90); check("90 °C: 100%", lambda: near(100), 3)
-    temps(70); subprocess.run(SC + ["restart", NAME]); check("a restart keeps the curve and the mode", lambda: near(60) and "custom" in fan("status").stdout, 5)
-    fan("normal"); fan("custom"); check("fan custom: back to my curve", lambda: near(60) or near(64), 12)
-    subprocess.run(SC + ["stop", NAME]); put(saved, mine.replace("90:100", "90:30") + "\n"); subprocess.run(SC + ["start", NAME])
-    check("a changed file on the disk is checked too: normal instead", lambda: fan("curve").stdout.strip() == normal and pid() > 0, 3)
+    five = "40:22 50:30 60:50 70:60 90:100"; fan(f"curve {five}"); check("5 points are enough", lambda: open(saved).read().strip() == five and near(100), 3); fan(f"curve {mine}")
+    temps(41); fan("asus"); fan("custom"); time.sleep(3); check("41 °C: still ASUS", lambda: ec[1] == 0); temps(43); check("2 °C above the first point: my curve", lambda: near(24), 5)
+
+
+def custom_restart():
+    mine, saved = "40:22 50:30 60:50 70:60 80:70 90:100", f"{T}/state/curve"
+    def reboot(change=lambda: None):
+        subprocess.run(SC + ["stop", NAME]); shutil.rmtree(f"{RUN}/{NAME}", ignore_errors=True); change(); subprocess.run(SC + ["start", NAME])
+    temps(70); start(); fan(f"curve {mine}")
+    subprocess.run(SC + ["restart", NAME]); check("a restart keeps the curve and the mode", lambda: near(60) and "custom" in fan("status").stdout, 5)
+    subprocess.run([f"{T}/sleep", "pre", "suspend"]); subprocess.run([f"{T}/sleep", "post", "suspend"]); check("sleep too", lambda: near(60) and "custom" in fan("status").stdout, 5)
+    reboot(); check("a reboot too", lambda: near(60) and "custom" in fan("status").stdout, 5)
+    fan("quiet"); reboot(); check("another mode is normal again after a reboot, as before", lambda: "Mode:  normal\n" in fan("status").stdout and near(50), 5)
+    fan("custom"); check("fan custom: back to my curve", lambda: "custom" in fan("status").stdout and (near(60) or near(64)), 12)
     os.chmod(f"{T}/state", 0o500); fan("max"); check("a curve that cannot be saved is refused", lambda: "could not be saved" in fan(f"curve {mine}").stdout and near(100)); os.chmod(f"{T}/state", 0o700)
+    for name, change in (("damaged", lambda: put(saved, mine.replace("90:100", "90:30") + "\n")), ("missing", lambda: os.remove(saved))):
+        fan(f"curve {mine}"); reboot(change); check(f"the saved curve is {name}: normal", lambda: "Mode:  normal\n" in fan("status").stdout and "Not saved" in fan("curve").stdout and near(50), 5)
 
 
 def sensors():
@@ -277,7 +290,7 @@ def real_test():
     check("the real test passes, the service is stopped", lambda: job.returncode == 0 and ec[1] == 0 and pid() == 0)
 
 
-PARTS = (low_duty, other_model, crash_limit, crash_then_sleep, real_test, heat, cooling, cooling_warm, cooling_cool, gpu_and_takeover, commands_and_sleep, custom_curve, sensors, writes, killed, crashed, frozen, dead_controller)
+PARTS = (low_duty, other_model, crash_limit, crash_then_sleep, real_test, heat, cooling, cooling_warm, cooling_cool, gpu_and_takeover, commands_and_sleep, custom_curve, custom_restart, sensors, writes, killed, crashed, frozen, dead_controller)
 if not PART:
     jobs = [(p.__name__, subprocess.Popen([os.path.realpath(__file__), p.__name__], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)) for p in PARTS]
     results = [(name, job.communicate()[0], job.returncode) for name, job in jobs]

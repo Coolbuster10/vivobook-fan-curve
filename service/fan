@@ -6,7 +6,7 @@ import socket, sys
 WORDS = ("status", "normal", "quiet", "max", "asus", "custom", "curve")
 request = " ".join(sys.argv[1:])
 if request not in WORDS and sys.argv[1:2] != ["curve"]:
-    sys.exit("Use: fan " + " | ".join(WORDS) + "\n     fan curve 48:22 50:25 60:32 68:45 75:65 80:80 85:100   (°C:%, sets your own curve)")
+    sys.exit("Use: fan " + " | ".join(WORDS) + "\n     fan curve 48:22 50:25 60:32 68:45 80:80 85:100   (°C:%, sets your own curve)")
 try:
     with socket.socket(socket.AF_UNIX) as s:
         s.settimeout(15)
